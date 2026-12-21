@@ -1,0 +1,75 @@
+# TACZ Balance
+
+为 Minecraft 的 TaCZ 默认枪包做的一套平衡参数。用口径和原有伤害确定大致强度，再按 40 HP 无甲躯干的击杀发数、TTK 和持续输出微调。原先的 [Ammo](https://github.com/13ethovn/Ammo) 保留为按弹药分类的独立版本。
+
+**1.0 覆盖 45 把枪、75 个射击模式。** 以 Minecraft 1.20.1、TaCZ 1.1.8-hotfix 为核对环境。涟漪之篇使用 0.2.57 的默认枪包。
+
+| 文件 | 用途 |
+| --- | --- |
+| [TACZ-Balance.xlsx](TACZ-Balance.xlsx) | 从「定稿总览」看全部参数，从「各段输出」比较四段 TTK 和 DPS。其余工作表保留推导、旧值和模拟结果 |
+| [Balance.csv](Balance.csv) | 每把枪一行，更新器的唯一数据输入。只含匹配键和需要写入的参数 |
+| [update.py](update.py) | 校验、预览、应用。Python 3.9 及以上，无第三方依赖 |
+| [METHOD.md](METHOD.md) | 面向新枪包的平衡流程、公式、案例和验收方法 |
+| [test_update.py](test_update.py) | 用人造配置做回归测试，无需安装 Minecraft |
+
+## 快速开始
+
+下载并解压仓库，在该目录打开终端。把下面的路径换成实际的 **tacz_default_gun** 文件夹，也可以直接指向其下的 **data/tacz/data/guns**。脚本只处理解压后的文件，不能直接修改 JAR 或 ZIP。
+
+在 PowerShell 中预览通用版。只有带 `--apply` 的命令才会改文件。
+
+```powershell
+$pack = 'D:\Minecraft\tacz\tacz_default_gun'
+python update.py $pack --profile general --diff
+python update.py $pack --profile general --apply
+```
+
+使用涟漪之篇时，改用下面这一组。若系统使用 `py` 或 `python3`，替换命令中的 `python` 即可。
+
+```powershell
+$pack = 'D:\Minecraft\versions\涟漪之篇\tacz\tacz_default_gun'
+python update.py $pack --profile ripple --diff
+python update.py $pack --profile ripple --apply
+```
+
+| 配置 | 非霰弹枪 | 霰弹枪 |
+| --- | --- | --- |
+| `general` | 每发 1 颗 | 与本版模拟相同。AA12 为 20，M1014、SPAS-12、DB-4 各 16，M870 为 12，DB-2 每管 32 |
+| `ripple` | 保持目标文件原值 | 保持目标文件原值 |
+
+**两种配置择一执行。** ripple 跳过弹丸数字段，保留执行时的文件内容。若先对同一目录应用 general，再执行 ripple，无法自动恢复最初的颗数。切换版本请从各自干净的枪包开始。DB-2 齐射由脚本处理两发，无需在 CSV 内把伤害或颗数翻倍。
+
+更新前关闭游戏并保留可恢复的原包。预检会检查表头、数值、每行对应文件、弹药和部分专用脚本。任一行不通过则整批停止。写入时逐文件替换并回读，普通异常时尝试回滚已写入项。脚本不会生成永久备份。更新后重启游戏，针对开火模式、拉栓和命中进行实测。
+
+## 范围
+
+- 42 把采用新版平衡数据。M16A4 沿用旧 AR 模板，战术 SKS 与 SPR-15 沿用旧 BR 模板。这三把也在 CSV 中，更新时会写入对应参数。
+- M320、RPG-7、其他枪包、合成表和附件不在范围内。弹速、寿命、后坐力曲线、动画、枪机以及 Lua 文件保持各包原状。已有模式若未单独定伤害，继承该枪基础曲线。
+- M107 半自动 135 RPM。M95 首段 108，分界 100 / 200 / 300 格。两把 .50 BMG 的基础爆头倍率均为 2。M249、FN EVOLYS 的开镜耗时分别为 190、300 ms。
+- 表格记录本次发布的快照。改动工作簿不会改写 CSV，编辑 CSV 也不会自动刷新工作簿或重跑散布模拟。自定义数据可另存一份，用 `--csv 路径` 指定。只想更新部分枪时，保留完整表头和目标枪对应行即可。
+
+## CSV 与 TaCZ 字段
+
+表内数字用小数点，时间用秒，射速用 RPM，分界用格。模式名使用 TaCZ 的内部名称。
+
+| 列 | 写入规则 |
+| --- | --- |
+| `id`、`ammo` | 对应 `<id>_data.json` 和目标的弹药 ID，后者只用于校验 |
+| `fire_mode`、`rpm` | 用竖线分隔启用模式。rpm 是配置基础值，实际模式射速还要加上该模式偏移 |
+| `bullet_amount` | 仅 general 写入 `bullet.bullet_amount` |
+| `distance1…3`、`damage1…4` | 整发基础伤害写入 `bullet.damage`，同时重建 `bullet.extra_damage.damage_adjust` 四段，第四段范围为 `infinite` |
+| `armor_ignore`、`head_shot_multiplier` | 写入 `bullet.extra_damage` 的基础值。未列出的模式修正沿用目标配置 |
+| `auto.damage`、`semi.damage`、`burst.damage`、`auto.rpm`、`semi.rpm` | 加算到四段伤害或基础 RPM 的偏移，映射到 `fire_mode_adjust`。启用模式填 0 可清除旧偏移 |
+| `burst.count`、`burst.bpm`、`burst.min_interval`、`burst.continuous_shoot` | 映射到 `burst_data`，依次为组内发数、组内 RPM、两组首发最小间隔、是否可持续点射（0 或 1） |
+| `aim_time`、`stand`、`move`、`sneak`、`lie`、`aim` | 开镜耗时与五种状态的 `inaccuracy`。空白保留原值 |
+| 其他 `burst.*` | 开镜、其他姿态散布和穿甲的模式加算。SPAS-12 的 semi 表示泵动，burst 由原脚本实现半自动 |
+
+P90 仅开放全自动和半自动，原五连发参数即使保留在未启用的配置块中也不会作为可选模式出现。B93R 调为三连发。脚本保留未覆盖的字段及替换区域外的注释。
+
+## 验证
+
+```shell
+python -m unittest -v
+```
+
+本版还在原版模组内置包、涟漪之篇原始包和已套用旧模板的副本上执行过预检、写入和第二次运行检查。没有随项目分发原枪包。表内数据为理论值和模拟结果，尚未在游戏中逐枪实测。

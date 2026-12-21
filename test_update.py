@@ -1,0 +1,122 @@
+"""Regression tests with synthetic JSONC. No Minecraft installation needed."""
+import csv
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import update as u
+
+
+def fixture(row):
+    gun = {"ammo": row["ammo"], "rpm": 777,
+           "bullet": {"bullet_amount": 7, "speed": 321, "extra_damage": {"damage_adjust": []}},
+           "fire_mode_adjust": {"auto": {"damage": -9, "rpm": 90, "speed": -7}},
+           "note": "https://example.com/a//b", "unknown": [1, 2, 3]}
+    if row["id"] in u.SCRIPTS:
+        gun["script"] = "tacz:" + u.SCRIPTS[row["id"]]
+    return "// test 中文\r\n" + json.dumps(gun, indent=2).replace("\n", "\r\n")
+
+
+def simulate(row, profile):
+    text = fixture(row)
+    def apply_once(s):
+        return u.patch(s, u.changes(row, u.parse(s)[0], profile))
+
+    edited = apply_once(text)
+    assert apply_once(edited) == edited
+    assert edited.startswith("// test 中文\r\n")
+    return u.parse(edited)[0]
+
+
+class BalanceTest(unittest.TestCase):
+    def setUp(self):
+        self.rows = u.read_table()
+
+    def test_profiles_and_modes(self):
+        self.assertEqual(len(self.rows), 45)
+        self.assertEqual(sum(len(r["fire_mode"]) for r in self.rows.values()), 75)
+        for r in self.rows.values():
+            for profile in ("general", "ripple"):
+                with self.subTest(gun=r["id"], profile=profile):
+                    g = simulate(r, profile)
+                    b = g["bullet"]
+                    self.assertEqual(b["bullet_amount"], r["bullet_amount"] if profile == "general" else 7)
+                    self.assertEqual(g["note"], "https://example.com/a//b")
+                    self.assertEqual(b["speed"], 321)
+                    self.assertEqual(g["fire_mode_adjust"]["auto"]["speed"], -7)
+                    self.assertEqual(g["fire_mode"], r["fire_mode"])
+                    points = b["extra_damage"]["damage_adjust"]
+                    self.assertEqual([d["distance"] for d in points],
+                                     [r["distance1"], r["distance2"], r["distance3"], "infinite"])
+                    for m in g["fire_mode"]:
+                        mod = g["fire_mode_adjust"].get(m, {})
+                        for i, d in enumerate(points, 1):
+                            self.assertAlmostEqual(d["damage"] + mod.get("damage", 0),
+                                                   r[f"damage{i}"] + r[m + ".damage"])
+                        if m != "burst":
+                            self.assertEqual(g["rpm"] + mod.get("rpm", 0), r["rpm"] + r[m + ".rpm"])
+                        else:
+                            self.assertEqual(g["burst_data"]["count"], r["burst.count"])
+
+    def test_release_values(self):
+        def gun(name):
+            return simulate(self.rows[name], "general")
+        self.assertEqual(gun("m107")["rpm"], 135)
+        for name in ("m95", "m107"):
+            self.assertEqual(gun(name)["bullet"]["extra_damage"]["head_shot_multiplier"], 2)
+        self.assertEqual(gun("m249")["aim_time"], .19)
+        self.assertEqual(gun("fn_evolys")["aim_time"], .30)
+        self.assertEqual(gun("b93r")["burst_data"]["count"], 3)
+        self.assertEqual(gun("p90")["fire_mode"], ["auto", "semi"])
+        self.assertEqual(gun("m1014")["fire_mode"], ["semi"])
+        self.assertEqual(gun("m870")["bullet"]["bullet_amount"], 12)
+        for name, mode, damages in [
+            ("spas_12", "burst", [50, 42, 34, 25]),
+            ("mk14", "auto", [10.5, 9.79, 9.07, 8.3]),
+            ("vector45", "semi", [11, 10.04, 9.04, 7.99]),
+        ]:
+            g = gun(name)
+            delta = g["fire_mode_adjust"][mode]["damage"]
+            pts = g["bullet"]["extra_damage"]["damage_adjust"]
+            self.assertEqual([round(d["damage"] + delta, 2) for d in pts], damages)
+
+    def test_bad_csv(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "bad.csv"
+            with u.TABLE.open(encoding="utf-8-sig") as src:
+                records = list(csv.DictReader(src))
+            for key, val in [("distance2", "1"), ("id", "../wrong"), ("rpm", "0"),
+                             ("damage1", "nan"), ("armor_ignore", "1.2"), ("bullet_amount", "2")]:
+                with p.open("w", encoding="utf-8", newline="") as dst:
+                    writer = csv.DictWriter(dst, fieldnames=u.FIELDS)
+                    writer.writeheader()
+                    writer.writerow(dict(records[0], **{key: val}))
+                with self.assertRaises(ValueError):
+                    u.read_table(p)
+
+    def test_preflight_and_rollback(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "guns"
+            folder.mkdir()
+            for name, row in self.rows.items():
+                (folder / (name + "_data.json")).write_bytes(fixture(row).encode("utf-8-sig"))
+            todo = u.plan(folder, u.TABLE, "ripple")
+            last = todo[-1][0]
+            last.write_bytes(b'{"ammo":"wrong"}')
+            with self.assertRaises(ValueError):
+                u.plan(folder, u.TABLE, "ripple")
+            with self.assertRaises(ValueError):
+                u.apply_plan(todo)
+            for path, raw, _, _ in todo[:-1]:
+                self.assertEqual(path.read_bytes(), raw)
+            last.write_bytes(todo[-1][1])
+            u.apply_plan(todo)
+            for _, raw, new, n in u.plan(folder, u.TABLE, "ripple"):
+                self.assertEqual(raw, new)
+                self.assertEqual(n, 7)
+                self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
+
+
+if __name__ == "__main__":
+    unittest.main()
