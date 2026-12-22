@@ -2,7 +2,7 @@
 
 为 Minecraft 的 TaCZ 默认枪包做的一套平衡参数。用口径和原有伤害确定大致强度，再按 40 HP 无甲躯干的击杀发数、TTK 和持续输出微调。原先的 [Ammo](https://github.com/13ethovn/Ammo) 保留为按弹药分类的独立版本。
 
-**1.2 覆盖 45 把枪、76 个射击模式。** 以 Minecraft 1.20.1、TaCZ 1.1.8-hotfix 为核对环境。涟漪之篇使用 0.2.57 的默认枪包。
+**1.3 覆盖 45 把枪、76 个射击模式。** 以 Minecraft 1.20.1、TaCZ 1.1.8-hotfix 为核对环境。涟漪之篇使用 0.2.57 的默认枪包。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -41,6 +41,20 @@ python update.py $pack --profile ripple --apply
 
 更新前关闭游戏并保留可恢复的原包。预检会检查表头、数值、每行对应文件、弹药和部分专用脚本。任一行不通过则整批停止。写入时逐文件替换并回读，普通异常时尝试回滚已写入项。脚本不会生成永久备份。更新后重启游戏，针对开火模式、拉栓和命中进行实测。
 
+## 1.3 穿甲与爆头
+
+穿甲按枪种与弹药匹配 [Ammo.csv](https://github.com/13ethovn/Ammo/blob/1efd7c76b88dedb48c79f77b73981cde23a9b74c/Ammo.csv) 的 68 条模板。更新器覆盖原枪包的穿甲与爆头模式偏移。四段躯干伤害、射速和弹丸规则与 1.2 相同。工作簿「穿甲与爆头」上半部分保留旧模板，下半部分按本版 76 个模式分别计算。
+
+| 分类 | 半自动爆头 | 全自动爆头 | 本版映射 |
+| --- | ---: | ---: | --- |
+| BR | 1.7 | 1.6 | FN FAL、G3、SCAR-H、战术 SKS、SPR-15 |
+| EBR | 1.8 | 1.7 | MK14、春田 1873 |
+| DMR | 1.9 | 1.8 | M700。全自动值供新枪包参考 |
+| 轻机枪 | 1.5 | 1.5 | M249、RPK、M134 |
+| 通用机枪 | 1.6 | 1.6 | FN EVOLYS |
+
+表中倍率只对相应的已有模式生效。SPR-15 二连发按 1.6，半自动按 1.7。FN EVOLYS 使用通用机枪 .308 的 70% 穿甲，M134 继续用轻机枪 .308 的 65%。其余类别继承旧模板的爆头倍率。12g 霰弹为 1.2，工作簿已重算含头部的击杀概率及距离。
+
 ## 1.2 更新
 
 - M16A4 在三连发和半自动之后加入全自动。参考 [Colt M16A4 规格表第 2 页](https://media.shootingsportsmedia.com/downloads/colt-2020-m16-specsheet-rnd3-web.pdf#page=2)，R0901 支持半自动和全自动，R0905 支持半自动和三连发。[美军制式 M16A4](https://cpeground.army.mil/Equipment/Equipment-Portfolio/PM-SL-Portfolio/M16A4-Rifle/) 使用半自动和三连发。游戏中合并两款的射击模式，全自动选用 765 RPM，伤害与三连发相同。
@@ -61,7 +75,7 @@ SKS 和 SPR-15 沿用 50 / 75 / 100 格分界，M16A4 沿用 40 / 60 / 80 格。
 
 ## 范围
 
-- 45 把常规枪械均已纳入平衡版。1.2 只更新 M16A4 和 SPR-15，其他 43 把的写入值与 1.1 相同。
+- 45 把常规枪械均已纳入平衡版。新增模板和模式参考值不会自动添加枪械或切换射击模式。
 - M320、RPG-7、其他枪包、合成表和附件不在范围内。弹速、寿命、后坐力曲线、动画、枪机以及 Lua 文件保持各包原状。已有模式若未单独定伤害，继承该枪基础曲线。
 - M107 半自动 135 RPM。M95 首段 108，分界 100 / 200 / 300 格。两把 .50 BMG 的基础爆头倍率均为 2。M249、FN EVOLYS 的开镜耗时分别为 190、300 ms。
 - 表格记录本次发布的快照。改动工作簿不会改写 CSV，编辑 CSV 也不会自动刷新工作簿或重跑散布模拟。自定义数据可另存一份，用 `--csv 路径` 指定。只想更新部分枪时，保留完整表头和目标枪对应行即可。
@@ -76,7 +90,8 @@ SKS 和 SPR-15 沿用 50 / 75 / 100 格分界，M16A4 沿用 40 / 60 / 80 格。
 | `fire_mode`、`rpm` | 用竖线分隔启用模式。rpm 是配置基础值，实际模式射速还要加上该模式偏移 |
 | `bullet_amount` | 仅 general 写入 `bullet.bullet_amount` |
 | `distance1…3`、`damage1…4` | 整发基础伤害写入 `bullet.damage`，同时重建 `bullet.extra_damage.damage_adjust` 四段，第四段范围为 `infinite` |
-| `armor_ignore`、`head_shot_multiplier` | 写入 `bullet.extra_damage` 的基础值。未列出的模式修正沿用目标配置 |
+| `armor_ignore`、`head_shot_multiplier` | 写入 `bullet.extra_damage` 的基础值。对已启用模式，穿甲和爆头未指定偏移时按零处理，清除原有同名加算 |
+| `auto.head_shot_multiplier`、`burst.head_shot_multiplier` | 在基础倍率上加算。BR、EBR 和 DMR 的全自动填写 -0.1。1.2 表头也可读取，缺少这两列时偏移为零 |
 | `auto.damage`、`semi.damage`、`burst.damage`、`auto.rpm`、`semi.rpm` | 加算到四段伤害或基础 RPM 的偏移，映射到 `fire_mode_adjust`。启用模式填 0 可清除旧偏移 |
 | `burst.count`、`burst.bpm`、`burst.min_interval`、`burst.continuous_shoot` | 映射到 `burst_data`，依次为组内发数、组内 RPM、两组首发最小间隔、是否可持续点射（0 或 1） |
 | `aim_time`、`stand`、`move`、`sneak`、`lie`、`aim` | 开镜耗时与五种状态的 `inaccuracy`。空白保留原值 |

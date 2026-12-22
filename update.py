@@ -16,6 +16,8 @@ damage2 damage3 damage4 armor_ignore head_shot_multiplier auto.damage semi.damag
 burst.damage auto.rpm semi.rpm burst.count burst.bpm burst.min_interval
 burst.continuous_shoot aim_time stand move sneak lie aim burst.aim_inaccuracy
 burst.other_inaccuracy burst.armor_ignore""".split()
+LEGACY_FIELDS = FIELDS.copy()
+FIELDS += ["auto.head_shot_multiplier", "burst.head_shot_multiplier"]
 INTEGER = "rpm bullet_amount auto.rpm semi.rpm burst.count burst.bpm burst.continuous_shoot".split()
 POSES = "stand move sneak lie aim".split()
 BURST = "count bpm min_interval continuous_shoot".split()
@@ -34,7 +36,8 @@ def read_table(path=TABLE):
     rows = {}
     with open(path, encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
-        check(sorted(reader.fieldnames or []) == sorted(FIELDS), "CSV 表头缺失、重复或有未知列")
+        check(sorted(reader.fieldnames or []) in (sorted(FIELDS), sorted(LEGACY_FIELDS)),
+              "CSV 表头缺失、重复或有未知列")
         for raw in reader:
             try:
                 check(None not in raw and None not in raw.values(), "列数不符")
@@ -58,6 +61,10 @@ def read_table(path=TABLE):
                     if m not in modes:
                         check(not any(k.startswith(m + ".") for k in r), "未启用的模式有参数 " + m)
                         continue
+                    check(r["head_shot_multiplier"] + r.get(m + ".head_shot_multiplier", 0) > 0,
+                          "模式爆头倍率须为正")
+                    check(0 <= r["armor_ignore"] + r.get(m + ".armor_ignore", 0) <= 1,
+                          "模式穿甲率超出范围")
                     if m != "burst":
                         check(r["rpm"] + r[m + ".rpm"] > 0, "模式射速无效")
                     else:
@@ -160,10 +167,15 @@ def changes(r, gun, profile):
         out["burst_data"]["continuous_shoot"] = bool(r["burst.continuous_shoot"])
     for mode in modes:
         existing = gun.get("fire_mode_adjust", {}).get(mode, {})
-        for key in ("damage", "rpm", "aim_inaccuracy", "other_inaccuracy", "armor_ignore"):
+        for key in ("damage", "rpm", "aim_inaccuracy", "other_inaccuracy",
+                    "armor_ignore", "head_shot_multiplier"):
             col = mode + "." + key
-            if col in r and (r[col] or key in existing):
-                out.setdefault("fire_mode_adjust", {}).setdefault(mode, {})[key] = r[col]
+            # The table owns both multipliers. Do not stack a pack's hidden mode
+            # adjustments on top. Leave unrelated properties and inactive modes alone.
+            default = 0 if key in ("armor_ignore", "head_shot_multiplier") else None
+            value = r.get(col, default)
+            if value is not None and (value or key in existing):
+                out.setdefault("fire_mode_adjust", {}).setdefault(mode, {})[key] = value
     return out
 
 

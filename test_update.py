@@ -11,8 +11,10 @@ import update as u
 def fixture(row):
     gun = {"ammo": row["ammo"], "rpm": 777,
            "bullet": {"bullet_amount": 7, "speed": 321, "extra_damage": {"damage_adjust": []}},
-           "fire_mode_adjust": {"auto": {"damage": -9, "rpm": 90, "speed": -7}},
+           "fire_mode_adjust": {m: {"armor_ignore": -.2, "head_shot_multiplier": .25,
+                                    "speed": -7} for m in u.MODES},
            "note": "https://example.com/a//b", "unknown": [1, 2, 3]}
+    gun["fire_mode_adjust"]["auto"].update(damage=-9, rpm=90)
     if row["id"] in u.SCRIPTS:
         gun["script"] = "tacz:" + u.SCRIPTS[row["id"]]
     return "// test 中文\r\n" + json.dumps(gun, indent=2).replace("\n", "\r\n")
@@ -46,6 +48,15 @@ class BalanceTest(unittest.TestCase):
                     self.assertEqual(b["speed"], 321)
                     self.assertEqual(g["fire_mode_adjust"]["auto"]["speed"], -7)
                     self.assertEqual(g["fire_mode"], r["fire_mode"])
+                    for m in u.MODES:
+                        adj = g["fire_mode_adjust"][m]
+                        self.assertEqual(adj["speed"], -7)
+                        for key, original in (("armor_ignore", -.2), ("head_shot_multiplier", .25)):
+                            if m in g["fire_mode"]:
+                                self.assertAlmostEqual(b["extra_damage"][key] + adj[key],
+                                                       r[key] + r.get(m + "." + key, 0))
+                            else:
+                                self.assertEqual(adj[key], original)
                     points = b["extra_damage"]["damage_adjust"]
                     self.assertEqual([d["distance"] for d in points],
                                      [r["distance1"], r["distance2"], r["distance3"], "infinite"])
@@ -80,6 +91,31 @@ class BalanceTest(unittest.TestCase):
             delta = g["fire_mode_adjust"][mode]["damage"]
             pts = g["bullet"]["extra_damage"]["damage_adjust"]
             self.assertEqual([round(d["damage"] + delta, 2) for d in pts], damages)
+
+    def test_armor_and_headshots(self):
+        for name, ap, headshots in [
+            ("mk14", .65, {"semi": 1.8, "auto": 1.7}),
+            ("fn_fal", .65, {"semi": 1.7, "auto": 1.6}),
+            ("hk_g3", .65, {"semi": 1.7, "auto": 1.6}),
+            ("scar_h", .65, {"semi": 1.7, "auto": 1.6}),
+            ("sks_tactical", .65, {"semi": 1.7}),
+            ("spr15hb", .60, {"semi": 1.7, "burst": 1.6}),
+            ("m700", .70, {"semi": 1.9}),
+            ("springfield1873", .50, {"semi": 1.8}),
+            ("m249", .60, {"auto": 1.5}),
+            ("rpk", .65, {"auto": 1.5, "semi": 1.5}),
+            ("minigun", .65, {"auto": 1.5, "burst": 1.5}),
+            ("fn_evolys", .70, {"auto": 1.6}),
+            ("spas_12", .10, {"semi": 1.2, "burst": 1.2}),
+        ]:
+            with self.subTest(gun=name):
+                gun = simulate(self.rows[name], "general")
+                base = gun["bullet"]["extra_damage"]
+                for mode, expected in headshots.items():
+                    adj = gun["fire_mode_adjust"][mode]
+                    self.assertAlmostEqual(base["armor_ignore"] + adj["armor_ignore"], ap)
+                    self.assertAlmostEqual(base["head_shot_multiplier"] + adj["head_shot_multiplier"],
+                                           expected)
 
     def test_m16a4_auto(self):
         for profile in ("general", "ripple"):
@@ -121,7 +157,8 @@ class BalanceTest(unittest.TestCase):
             with u.TABLE.open(encoding="utf-8-sig") as src:
                 records = list(csv.DictReader(src))
             for key, val in [("distance2", "1"), ("id", "../wrong"), ("rpm", "0"),
-                             ("damage1", "nan"), ("armor_ignore", "1.2"), ("bullet_amount", "2")]:
+                             ("damage1", "nan"), ("armor_ignore", "1.2"), ("bullet_amount", "2"),
+                             ("auto.head_shot_multiplier", "-2")]:
                 with p.open("w", encoding="utf-8", newline="") as dst:
                     writer = csv.DictWriter(dst, fieldnames=u.FIELDS)
                     writer.writeheader()
