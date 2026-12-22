@@ -18,6 +18,9 @@ burst.continuous_shoot aim_time stand move sneak lie aim burst.aim_inaccuracy
 burst.other_inaccuracy burst.armor_ignore""".split()
 LEGACY_FIELDS = FIELDS.copy()
 FIELDS += ["auto.head_shot_multiplier", "burst.head_shot_multiplier"]
+FIELDS_13 = FIELDS.copy()
+BALLISTICS = ["speed", "gravity", "friction"]
+FIELDS += BALLISTICS
 INTEGER = "rpm bullet_amount auto.rpm semi.rpm burst.count burst.bpm burst.continuous_shoot".split()
 POSES = "stand move sneak lie aim".split()
 BURST = "count bpm min_interval continuous_shoot".split()
@@ -36,7 +39,7 @@ def read_table(path=TABLE):
     rows = {}
     with open(path, encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
-        check(sorted(reader.fieldnames or []) in (sorted(FIELDS), sorted(LEGACY_FIELDS)),
+        check(sorted(reader.fieldnames or []) in (sorted(FIELDS), sorted(FIELDS_13), sorted(LEGACY_FIELDS)),
               "CSV 表头缺失、重复或有未知列")
         for raw in reader:
             try:
@@ -54,6 +57,9 @@ def read_table(path=TABLE):
                 check(0 < r["distance1"] < r["distance2"] < r["distance3"], "分界应严格递增")
                 check(0 <= r["armor_ignore"] <= 1 and r["head_shot_multiplier"] > 0, "穿甲或爆头倍率无效")
                 check(r["rpm"] > 0 and r.get("aim_time", 1) > 0, "射速或开镜时间无效")
+                if "speed" in reader.fieldnames:
+                    check(r["speed"] > 0 and r["gravity"] >= 0 and 0 <= r["friction"] < 1,
+                          "弹速须为正，重力不能为负，阻力须在 [0, 1) 内")
                 check(r["bullet_amount"] > 0 and (r["ammo"] == "tacz:12g" or r["bullet_amount"] == 1),
                       "通用版非霰弹枪固定 1 颗，霰弹枪须为正整数")
                 check(all(r.get(k, 0) >= 0 for k in POSES), "散布不能为负")
@@ -140,9 +146,19 @@ def patch(text, updates):
     return text
 
 
-def changes(r, gun, profile):
+def changes(r, gun, profile, ballistics_only=False):
     name = r["id"]
     check(gun["ammo"] == r["ammo"], "目标弹药不符，停止以避免套错模板")
+    out = {}
+    if "speed" in r:
+        out["bullet"] = {k: r[k] for k in BALLISTICS}
+        modes = gun["fire_mode"] if ballistics_only else r["fire_mode"]
+        for mode in modes:
+            if gun.get("fire_mode_adjust", {}).get(mode, {}).get("speed", 0):
+                out.setdefault("fire_mode_adjust", {})[mode] = {"speed": 0}
+    if ballistics_only:
+        check(out, "仅弹道更新需要包含弹道三列的 CSV")
+        return out
     if name in SCRIPTS:
         check(gun.get("script") == "tacz:" + SCRIPTS[name], "专用脚本不匹配")
     bullet = gun["bullet"]
@@ -153,8 +169,8 @@ def changes(r, gun, profile):
     extra = {k: r[k] for k in ("armor_ignore", "head_shot_multiplier")}
     extra["damage_adjust"] = [{"distance": r.get("distance" + str(i), "infinite"),
                                "damage": r["damage" + str(i)]} for i in range(1, 5)]
-    out = {"rpm": r["rpm"], "fire_mode": modes,
-           "bullet": {"damage": r["damage1"], "extra_damage": extra}}
+    out.update(rpm=r["rpm"], fire_mode=modes)
+    out.setdefault("bullet", {}).update(damage=r["damage1"], extra_damage=extra)
     if profile == "general":
         out["bullet"]["bullet_amount"] = r["bullet_amount"]
     if "aim_time" in r:
@@ -179,12 +195,37 @@ def changes(r, gun, profile):
     return out
 
 
-def plan(pack, table, profile):
+def config_change(path):
+    """Only edit the numeric value of TaCZ's global speed setting in [ammo]."""
+    check(path.name == "tacz-common.toml" and not path.is_symlink(), "请指定 tacz-common.toml 文件")
+    raw = path.read_bytes()
+    enc = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
+    lines = raw.decode(enc).splitlines(keepends=True)
+    section = None
+    matches = 0
+    for i, line in enumerate(lines):
+        code = line.partition("#")[0].strip()
+        if code.startswith("["):
+            section = code
+        if section != "[ammo]" or not re.match(r"GlobalBulletSpeedModifier\s*=", code):
+            continue
+        m = re.fullmatch(r"GlobalBulletSpeedModifier\s*=\s*(\d+(?:\.\d+)?)", code)
+        check(m, "弹速倍率格式不支持")
+        lines[i] = line.replace(m[1], "1.0", 1)
+        matches += 1
+    check(matches == 1, "需在 [ammo] 中找到唯一的 GlobalBulletSpeedModifier")
+    return path, raw, "".join(lines).encode(enc), None
+
+
+def plan(pack, table, profile, ballistics_only=False, config=None):
     check(profile in ("general", "ripple"), "未知配置")
     folder = (pack / "data/tacz/data/guns" if pack.name != "guns" else pack).resolve()
     check(folder.is_dir(), "请指定解压后的 tacz_default_gun 或 data/tacz/data/guns 文件夹")
     result = []
-    for name, r in read_table(table).items():
+    rows = read_table(table)
+    if config:
+        check(all("speed" in r for r in rows.values()), "配套修改倍率需要新版弹道数据")
+    for name, r in rows.items():
         path = folder / (name + "_data.json")
         try:
             check(path.is_file() and path.resolve().parent == folder and not path.is_symlink(),
@@ -193,15 +234,17 @@ def plan(pack, table, profile):
             enc = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
             original = raw.decode(enc)
             gun = parse(original)[0]
-            text = patch(original, changes(r, gun, profile))
+            text = patch(original, changes(r, gun, profile, ballistics_only))
             updated = parse(text)[0]
             count = updated["bullet"].get("bullet_amount", 1)
             check(type(count) is int and count > 0, "弹丸数无效")
-            if profile == "ripple":
+            if profile == "ripple" or ballistics_only:
                 check(count == gun["bullet"].get("bullet_amount", 1), "弹丸数意外改变")
             result.append((path, raw, text.encode(enc), count))
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise ValueError(f"{path.name} — {exc}") from exc
+    if config:
+        result.append(config_change(config))
     return result
 
 
@@ -240,12 +283,18 @@ def main():
                      help="general 使用表内弹丸数，ripple 保留目标枪包的全部弹丸数")
     cli.add_argument("--apply", action="store_true", help="通过预检后原地更新，默认只预览")
     cli.add_argument("--diff", action="store_true", help="显示发生变化的行")
+    cli.add_argument("--ballistics-only", action="store_true", help="仅更新弹速、重力、阻力，保留弹丸数")
+    cli.add_argument("--config", type=Path, help="指定 tacz-common.toml 并将全局初速倍率设为 1")
     args = cli.parse_args()
     try:
-        items = plan(args.pack, args.csv, args.profile)
+        items = plan(args.pack, args.csv, args.profile, args.ballistics_only, args.config)
+        if args.config:
+            print("全局弹速倍率设为 1 的操作会影响所有枪包")
+        elif "speed" in next(iter(read_table(args.csv).values())):
+            print("未指定 --config，保留全局配置。请确认 GlobalBulletSpeedModifier = 1.0")
         changed = [item for item in items if item[1] != item[2]]
         for path, old, new, n in changed:
-            print(f"{path.name}  {n} 颗/发")
+            print(f"{path.name}  {n} 颗/发" if n else f"{path.name}  全局初速倍率 → 1.0")
             if args.diff:
                 print("".join(difflib.unified_diff(old.decode("utf-8-sig").splitlines(True),
                                                   new.decode("utf-8-sig").splitlines(True),

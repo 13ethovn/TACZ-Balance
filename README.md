@@ -2,7 +2,7 @@
 
 为 Minecraft 的 TaCZ 默认枪包做的一套平衡参数。用口径和原有伤害确定大致强度，再按 40 HP 无甲躯干的击杀发数、TTK 和持续输出微调。原先的 [Ammo](https://github.com/13ethovn/Ammo) 保留为按弹药分类的独立版本。
 
-**1.3 覆盖 45 把枪、76 个射击模式。** 以 Minecraft 1.20.1、TaCZ 1.1.8-hotfix 为核对环境。涟漪之篇使用 0.2.57 的默认枪包。
+**1.4 覆盖 45 把枪、76 个射击模式。** 以 Minecraft 1.20.1、TaCZ 1.1.8-hotfix 为核对环境。涟漪之篇使用 0.2.57 的默认枪包。新版弹道按全局初速倍率 **1.0** 计算。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -10,6 +10,7 @@
 | [Balance.csv](Balance.csv) | 每把枪一行，更新器的唯一数据输入。只含匹配键和需要写入的参数 |
 | [update.py](update.py) | 校验、预览、应用。Python 3.9 及以上，无第三方依赖 |
 | [METHOD.md](METHOD.md) | 面向新枪包的平衡流程、公式、案例和验收方法 |
+| [HANDLING.md](HANDLING.md) | 默认包 47 件武器的开镜时间和跑射延迟，附平衡版开镜时间 |
 | [test_update.py](test_update.py) | 用人造配置做回归测试，无需安装 Minecraft |
 
 ## 快速开始
@@ -40,6 +41,23 @@ python update.py $pack --profile ripple --apply
 **两种配置择一执行。** ripple 跳过弹丸数字段，保留执行时的文件内容。若先对同一目录应用 general，再执行 ripple，无法自动恢复最初的颗数。切换版本请从各自干净的枪包开始。DB-2 齐射由脚本处理两发，无需在 CSV 内把伤害或颗数翻倍。
 
 更新前关闭游戏并保留可恢复的原包。预检会检查表头、数值、每行对应文件、弹药和部分专用脚本。任一行不通过则整批停止。写入时逐文件替换并回读，普通异常时尝试回滚已写入项。脚本不会生成永久备份。更新后重启游戏，针对开火模式、拉栓和命中进行实测。
+
+## 1.4 弹道和机动性对照
+
+沿用 [Ammo.csv](https://github.com/13ethovn/Ammo/blob/1efd7c76b88dedb48c79f77b73981cde23a9b74c/Ammo.csv) 的弹速、重力和空气阻力。M4A1 的初速填 960，按 20 刻每秒、倍率 1 计算，第一刻飞行 48 格。12g 初速为 180，每刻初速 9 格。工作簿已重算霰弹枪散布与击杀概率，另有「开镜与跑射」页列出每把枪的弹道和裸枪机动性。
+
+**全局设置影响所有枪包。** 上面的整套更新命令只修改枪包。请在实际生效的 `config/tacz-common.toml` 的 `[ammo]` 下确认 `GlobalBulletSpeedModifier = 1.0`。也可以在命令中显式传入 `--config` 一起更新。若保留默认倍率 2.0，初速将是表中数值的两倍。
+
+只同步弹道和全局倍率时，使用以下命令。两种 profile 在此模式下均保留所有弹丸数、射击模式、伤害、开镜时间、散布和寿命。要同时应用整套平衡版，可移除 `--ballistics-only`。
+
+```powershell
+$pack = 'D:\Minecraft\versions\涟漪之篇\tacz\tacz_default_gun'
+$config = 'D:\Minecraft\versions\涟漪之篇\config\tacz-common.toml'
+python update.py $pack --profile ripple --ballistics-only --config $config --diff
+python update.py $pack --profile ripple --ballistics-only --config $config --apply
+```
+
+DB-2 的弹丸寿命仍为 0.30 秒。按当前版本的中心轨迹平射估算，弹丸约飞 41.1 格，达不到表内 48 格的第四段。表中末段为配置值。
 
 ## 1.3 穿甲与爆头
 
@@ -76,7 +94,7 @@ SKS 和 SPR-15 沿用 50 / 75 / 100 格分界，M16A4 沿用 40 / 60 / 80 格。
 ## 范围
 
 - 45 把常规枪械均已纳入平衡版。新增模板和模式参考值不会自动添加枪械或切换射击模式。
-- M320、RPG-7、其他枪包、合成表和附件不在范围内。弹速、寿命、后坐力曲线、动画、枪机以及 Lua 文件保持各包原状。已有模式若未单独定伤害，继承该枪基础曲线。
+- M320、RPG-7、其他枪包、合成表和附件的文件不变。寿命、后坐力曲线、动画、枪机以及 Lua 文件保持各包原状。已有模式若未单独定伤害，继承该枪基础曲线。
 - M107 半自动 135 RPM。M95 首段 108，分界 100 / 200 / 300 格。两把 .50 BMG 的基础爆头倍率均为 2。M249、FN EVOLYS 的开镜耗时分别为 190、300 ms。
 - 表格记录本次发布的快照。改动工作簿不会改写 CSV，编辑 CSV 也不会自动刷新工作簿或重跑散布模拟。自定义数据可另存一份，用 `--csv 路径` 指定。只想更新部分枪时，保留完整表头和目标枪对应行即可。
 
@@ -89,6 +107,7 @@ SKS 和 SPR-15 沿用 50 / 75 / 100 格分界，M16A4 沿用 40 / 60 / 80 格。
 | `id`、`ammo` | 对应 `<id>_data.json` 和目标的弹药 ID，后者只用于校验 |
 | `fire_mode`、`rpm` | 用竖线分隔启用模式。rpm 是配置基础值，实际模式射速还要加上该模式偏移 |
 | `bullet_amount` | 仅 general 写入 `bullet.bullet_amount` |
+| `speed`、`gravity`、`friction` | 写入 `bullet` 同名字段，清零启用模式已有的 `speed` 偏移。1.2、1.3 旧表保留目标弹道，仅支持整套更新且不传 `--config` |
 | `distance1…3`、`damage1…4` | 整发基础伤害写入 `bullet.damage`，同时重建 `bullet.extra_damage.damage_adjust` 四段，第四段范围为 `infinite` |
 | `armor_ignore`、`head_shot_multiplier` | 写入 `bullet.extra_damage` 的基础值。对已启用模式，穿甲和爆头未指定偏移时按零处理，清除原有同名加算 |
 | `auto.head_shot_multiplier`、`burst.head_shot_multiplier` | 在基础倍率上加算。BR、EBR 和 DMR 的全自动填写 -0.1。1.2 表头也可读取，缺少这两列时偏移为零 |

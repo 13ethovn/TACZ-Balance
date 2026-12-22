@@ -45,12 +45,12 @@ class BalanceTest(unittest.TestCase):
                     b = g["bullet"]
                     self.assertEqual(b["bullet_amount"], r["bullet_amount"] if profile == "general" else 7)
                     self.assertEqual(g["note"], "https://example.com/a//b")
-                    self.assertEqual(b["speed"], 321)
-                    self.assertEqual(g["fire_mode_adjust"]["auto"]["speed"], -7)
+                    for key in u.BALLISTICS:
+                        self.assertEqual(b[key], r[key])
                     self.assertEqual(g["fire_mode"], r["fire_mode"])
                     for m in u.MODES:
                         adj = g["fire_mode_adjust"][m]
-                        self.assertEqual(adj["speed"], -7)
+                        self.assertEqual(adj["speed"], 0 if m in g["fire_mode"] else -7)
                         for key, original in (("armor_ignore", -.2), ("head_shot_multiplier", .25)):
                             if m in g["fire_mode"]:
                                 self.assertAlmostEqual(b["extra_damage"][key] + adj[key],
@@ -151,6 +151,43 @@ class BalanceTest(unittest.TestCase):
                 else:
                     self.assertEqual(g["fire_mode"], ["semi"])
 
+    def test_ballistics_only(self):
+        row = self.rows["m4a1"]
+        gun = u.parse(fixture(row))[0]
+        gun["fire_mode"] = ["semi"]
+        edits = u.changes(row, gun, "general", ballistics_only=True)
+        self.assertEqual(edits, {"bullet": {"speed": 960, "gravity": .15, "friction": .02},
+                                 "fire_mode_adjust": {"semi": {"speed": 0}}})
+        self.assertEqual(self.rows["m870"]["speed"], 180)
+        for fields in [u.LEGACY_FIELDS, u.FIELDS_13]:
+            with tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "legacy.csv"
+                with path.open("w", encoding="utf-8", newline="") as f:
+                    writer = csv.DictWriter(f, fields, extrasaction="ignore")
+                    writer.writeheader()
+                    writer.writerow(dict(row, fire_mode="|".join(row["fire_mode"])))
+                legacy = u.read_table(path)["m4a1"]
+                old = simulate(legacy, "general")
+                self.assertEqual(old["bullet"]["speed"], 321)
+                self.assertEqual(old["fire_mode_adjust"]["semi"]["speed"], -7)
+                with self.assertRaises(ValueError):
+                    u.changes(legacy, gun, "ripple", ballistics_only=True)
+
+    def test_global_speed_config(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "tacz-common.toml"
+            line = b"\tGlobalBulletSpeedModifier = 2.0 # keep 2.0\r\n"
+            prefix = b"\xef\xbb\xbf[other]\r\n" + line + b"[ammo]\r\n#" + line
+            cfg.write_bytes(prefix + line)
+            change = u.config_change(cfg)
+            self.assertEqual(change[2], prefix + line.replace(b"2.0", b"1.0", 1))
+            u.apply_plan([change])
+            self.assertEqual(u.config_change(cfg)[2], cfg.read_bytes())
+            for extra in (b"", line + line, line.replace(b"2.0", b"false")):
+                cfg.write_bytes(prefix + extra)
+                with self.assertRaises(ValueError):
+                    u.config_change(cfg)
+
     def test_bad_csv(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "bad.csv"
@@ -158,7 +195,8 @@ class BalanceTest(unittest.TestCase):
                 records = list(csv.DictReader(src))
             for key, val in [("distance2", "1"), ("id", "../wrong"), ("rpm", "0"),
                              ("damage1", "nan"), ("armor_ignore", "1.2"), ("bullet_amount", "2"),
-                             ("auto.head_shot_multiplier", "-2")]:
+                             ("auto.head_shot_multiplier", "-2"), ("speed", "0"), ("gravity", "-1"),
+                             ("friction", "1"), ("friction", ""), ("speed", "inf")]:
                 with p.open("w", encoding="utf-8", newline="") as dst:
                     writer = csv.DictWriter(dst, fieldnames=u.FIELDS)
                     writer.writeheader()
