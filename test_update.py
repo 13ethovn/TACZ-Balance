@@ -35,7 +35,7 @@ class BalanceTest(unittest.TestCase):
 
     def test_profiles_and_modes(self):
         self.assertEqual(len(self.rows), 45)
-        self.assertEqual(sum(len(r["fire_mode"]) for r in self.rows.values()), 75)
+        self.assertEqual(sum(len(r["fire_mode"]) for r in self.rows.values()), 76)
         for r in self.rows.values():
             for profile in ("general", "ripple"):
                 with self.subTest(gun=r["id"], profile=profile):
@@ -81,10 +81,20 @@ class BalanceTest(unittest.TestCase):
             pts = g["bullet"]["extra_damage"]["damage_adjust"]
             self.assertEqual([round(d["damage"] + delta, 2) for d in pts], damages)
 
+    def test_m16a4_auto(self):
+        for profile in ("general", "ripple"):
+            with self.subTest(profile=profile):
+                gun = simulate(self.rows["m16a4"], profile)
+                self.assertEqual(gun["fire_mode"], ["burst", "semi", "auto"])
+                mode = gun["fire_mode_adjust"]["auto"]
+                self.assertEqual(gun["rpm"] + mode["rpm"], 765)
+                self.assertEqual(mode.get("damage", 0), 0)
+                self.assertEqual(gun["bullet"]["bullet_amount"], 1 if profile == "general" else 7)
+
     def test_semi_and_burst_rifles(self):
         for name, rpm, semi, burst in [
             ("sks_tactical", 450, [15.50, 13.91, 12.28, 10.54], None),
-            ("spr15hb", 420, [13.60, 12.50, 11.38, 10.18],
+            ("spr15hb", 420, [14.60, 13.50, 12.38, 11.18],
              (2, 750, .210, True, [11.80, 10.70, 9.58, 8.38])),
             ("m16a4", 450, [11.10, 10.26, 9.38, 8.46],
              (3, 937, .240, False, [9.10, 8.26, 7.38, 6.46])),
