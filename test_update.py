@@ -81,6 +81,30 @@ class BalanceTest(unittest.TestCase):
             pts = g["bullet"]["extra_damage"]["damage_adjust"]
             self.assertEqual([round(d["damage"] + delta, 2) for d in pts], damages)
 
+    def test_semi_and_burst_rifles(self):
+        for name, rpm, semi, burst in [
+            ("sks_tactical", 450, [15.50, 13.91, 12.28, 10.54], None),
+            ("spr15hb", 420, [13.60, 12.50, 11.38, 10.18],
+             (2, 750, .210, True, [11.80, 10.70, 9.58, 8.38])),
+            ("m16a4", 450, [11.10, 10.26, 9.38, 8.46],
+             (3, 937, .240, False, [9.10, 8.26, 7.38, 6.46])),
+        ]:
+            with self.subTest(gun=name):
+                g = simulate(self.rows[name], "general")
+                offsets = g["fire_mode_adjust"]
+                self.assertEqual(g["rpm"] + offsets.get("semi", {}).get("rpm", 0), rpm)
+                pts = g["bullet"]["extra_damage"]["damage_adjust"]
+                for mode in g["fire_mode"]:
+                    delta = offsets.get(mode, {}).get("damage", 0)
+                    self.assertEqual([round(p["damage"] + delta, 2) for p in pts],
+                                     semi if mode == "semi" else burst[-1])
+                if burst:
+                    data = g["burst_data"]
+                    self.assertEqual((data["count"], data["bpm"], data["min_interval"],
+                                      data["continuous_shoot"]), burst[:4])
+                else:
+                    self.assertEqual(g["fire_mode"], ["semi"])
+
     def test_bad_csv(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "bad.csv"
