@@ -12,7 +12,7 @@ def fixture(row):
     gun = {"ammo": row["ammo"], "rpm": 777,
            "bullet": {"bullet_amount": 7, "speed": 321, "extra_damage": {"damage_adjust": []}},
            "fire_mode_adjust": {m: {"armor_ignore": -.2, "head_shot_multiplier": .25,
-                                    "speed": -7} for m in u.MODES},
+                                    "speed": -7, "knockback": .4} for m in u.MODES},
            "note": "https://example.com/a//b", "unknown": [1, 2, 3]}
     gun["fire_mode_adjust"]["auto"].update(damage=-9, rpm=90)
     if row["id"] in u.SCRIPTS:
@@ -36,21 +36,24 @@ class BalanceTest(unittest.TestCase):
         self.rows = u.read_table()
 
     def test_profiles_and_modes(self):
-        self.assertEqual(len(self.rows), 45)
-        self.assertEqual(sum(len(r["fire_mode"]) for r in self.rows.values()), 76)
+        self.assertEqual(len(self.rows), 47)
+        self.assertEqual(sum(len(r.get("fire_mode", [])) for r in self.rows.values()), 76)
         for r in self.rows.values():
+            if r["id"] in u.LAUNCHERS:
+                continue
             for profile in ("general", "ripple"):
                 with self.subTest(gun=r["id"], profile=profile):
                     g = simulate(r, profile)
                     b = g["bullet"]
                     self.assertEqual(b["bullet_amount"], r["bullet_amount"] if profile == "general" else 7)
                     self.assertEqual(g["note"], "https://example.com/a//b")
-                    for key in u.BALLISTICS:
+                    for key in [*u.BALLISTICS, "life", "knockback"]:
                         self.assertEqual(b[key], r[key])
                     self.assertEqual(g["fire_mode"], r["fire_mode"])
                     for m in u.MODES:
                         adj = g["fire_mode_adjust"][m]
                         self.assertEqual(adj["speed"], 0 if m in g["fire_mode"] else -7)
+                        self.assertEqual(adj["knockback"], 0 if m in g["fire_mode"] else .4)
                         for key, original in (("armor_ignore", -.2), ("head_shot_multiplier", .25)):
                             if m in g["fire_mode"]:
                                 self.assertAlmostEqual(b["extra_damage"][key] + adj[key],
@@ -156,10 +159,11 @@ class BalanceTest(unittest.TestCase):
         gun = u.parse(fixture(row))[0]
         gun["fire_mode"] = ["semi"]
         edits = u.changes(row, gun, "general", ballistics_only=True)
-        self.assertEqual(edits, {"bullet": {"speed": 960, "gravity": .15, "friction": .02},
-                                 "fire_mode_adjust": {"semi": {"speed": 0}}})
+        self.assertEqual(edits, {"bullet": {"speed": 960, "gravity": .0245, "friction": .02,
+                                            "life": .7, "knockback": .11},
+                                 "fire_mode_adjust": {"semi": {"speed": 0, "knockback": 0}}})
         self.assertEqual(self.rows["m870"]["speed"], 180)
-        for fields in [u.LEGACY_FIELDS, u.FIELDS_13]:
+        for fields in [u.LEGACY_FIELDS, u.FIELDS_13, u.FIELDS_14]:
             with tempfile.TemporaryDirectory() as td:
                 path = Path(td) / "legacy.csv"
                 with path.open("w", encoding="utf-8", newline="") as f:
@@ -168,10 +172,29 @@ class BalanceTest(unittest.TestCase):
                     writer.writerow(dict(row, fire_mode="|".join(row["fire_mode"])))
                 legacy = u.read_table(path)["m4a1"]
                 old = simulate(legacy, "general")
+                self.assertNotIn("life", old["bullet"])
+                self.assertEqual(old["fire_mode_adjust"]["semi"]["knockback"], .4)
+                if fields == u.FIELDS_14:
+                    self.assertEqual(old["bullet"]["speed"], 960)
+                    continue
                 self.assertEqual(old["bullet"]["speed"], 321)
                 self.assertEqual(old["fire_mode_adjust"]["semi"]["speed"], -7)
                 with self.assertRaises(ValueError):
                     u.changes(legacy, gun, "ripple", ballistics_only=True)
+
+    def test_launchers_and_gravity(self):
+        for name, row in self.rows.items():
+            self.assertEqual(row["gravity"], 0 if name == "rpg7" else .0245)
+        for name in ("m320", "rpg7"):
+            row = self.rows[name]
+            for profile in ("general", "ripple"):
+                for only in (True, False):
+                    gun = u.parse(fixture(row))[0]
+                    self.assertEqual(u.changes(row, gun, profile, only),
+                                     {"bullet": {"gravity": row["gravity"]}})
+                    gun["ammo"] = "tacz:9mm"
+                    with self.assertRaises(ValueError):
+                        u.changes(row, gun, profile, only)
 
     def test_global_speed_config(self):
         with tempfile.TemporaryDirectory() as td:
@@ -196,7 +219,8 @@ class BalanceTest(unittest.TestCase):
             for key, val in [("distance2", "1"), ("id", "../wrong"), ("rpm", "0"),
                              ("damage1", "nan"), ("armor_ignore", "1.2"), ("bullet_amount", "2"),
                              ("auto.head_shot_multiplier", "-2"), ("speed", "0"), ("gravity", "-1"),
-                             ("friction", "1"), ("friction", ""), ("speed", "inf")]:
+                             ("friction", "1"), ("friction", ""), ("speed", "inf"),
+                             ("life", "0"), ("life", ""), ("knockback", "-1")]:
                 with p.open("w", encoding="utf-8", newline="") as dst:
                     writer = csv.DictWriter(dst, fieldnames=u.FIELDS)
                     writer.writeheader()
