@@ -25,6 +25,9 @@ FIELDS_14 = FIELDS.copy()
 FIELDS += ["life", "knockback"]
 FIELDS_15 = FIELDS.copy()
 FIELDS += ["weight"]
+FIELDS_16 = FIELDS.copy()
+TIMINGS = ("aim_time", "sprint_time")
+FIELDS += ["sprint_time"]
 LAUNCHERS = {"rpg7": "tacz:rpg_rocket", "m320": "tacz:40mm"}
 INTEGER = "rpm bullet_amount auto.rpm semi.rpm burst.count burst.bpm burst.continuous_shoot".split()
 POSES = "stand move sneak lie aim".split()
@@ -44,7 +47,7 @@ def read_table(path=TABLE):
     rows = {}
     with open(path, encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
-        versions = (FIELDS, FIELDS_15, FIELDS_14, FIELDS_13, LEGACY_FIELDS)
+        versions = (FIELDS, FIELDS_16, FIELDS_15, FIELDS_14, FIELDS_13, LEGACY_FIELDS)
         check(sorted(reader.fieldnames or []) in map(sorted, versions),
               "CSV 表头缺失、重复或有未知列")
         for raw in reader:
@@ -58,9 +61,10 @@ def read_table(path=TABLE):
                     r[k] = (int if k in INTEGER else float)(r[k])
                     check(math.isfinite(r[k]), k + " 须为有限数值")
                 check(r.get("weight", 0) >= 0, "重量不能为负")
+                check(all(r.get(k, 1) > 0 for k in TIMINGS), "开镜时间和跑射延迟须为正")
                 if name in LAUNCHERS:
-                    check("life" in raw and set(r) - {"weight"} == {"id", "ammo", "gravity"}
-                          and r["ammo"] == LAUNCHERS[name], "发射器仅支持对应弹药、重力和重量")
+                    check("life" in raw and set(r) - {"weight", *TIMINGS} == {"id", "ammo", "gravity"}
+                          and r["ammo"] == LAUNCHERS[name], "发射器仅支持对应弹药、重力、重量和操控时间")
                     check(r["gravity"] >= 0, "重力无效")
                     rows[name] = r
                     continue
@@ -69,7 +73,7 @@ def read_table(path=TABLE):
                 r["fire_mode"] = modes
                 check(0 < r["distance1"] < r["distance2"] < r["distance3"], "分界应严格递增")
                 check(0 <= r["armor_ignore"] <= 1 and r["head_shot_multiplier"] > 0, "穿甲或爆头倍率无效")
-                check(r["rpm"] > 0 and r.get("aim_time", 1) > 0, "射速或开镜时间无效")
+                check(r["rpm"] > 0, "射速无效")
                 if "speed" in reader.fieldnames:
                     check(r["speed"] > 0 and r["gravity"] >= 0 and 0 <= r["friction"] < 1,
                           "弹速须为正，重力不能为负，阻力须在 [0, 1) 内")
@@ -170,6 +174,8 @@ def changes(r, gun, profile, ballistics_only=False, weight_only=False):
         out["weight"] = r["weight"]
     if weight_only:
         return out
+    if not ballistics_only:
+        out.update({k: r[k] for k in TIMINGS if k in r})
     if name in LAUNCHERS:
         check(isinstance(gun.get("bullet"), dict), "发射器缺少弹丸配置")
         out["bullet"] = {"gravity": r["gravity"]}
@@ -201,8 +207,6 @@ def changes(r, gun, profile, ballistics_only=False, weight_only=False):
     out.setdefault("bullet", {}).update(damage=r["damage1"], extra_damage=extra)
     if profile == "general":
         out["bullet"]["bullet_amount"] = r["bullet_amount"]
-    if "aim_time" in r:
-        out["aim_time"] = r["aim_time"]
     spread = {k: r[k] for k in POSES if k in r}
     if spread:
         out["inaccuracy"] = spread

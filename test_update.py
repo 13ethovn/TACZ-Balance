@@ -79,8 +79,9 @@ class BalanceTest(unittest.TestCase):
         self.assertEqual(gun("m107")["rpm"], 135)
         for name in ("m95", "m107"):
             self.assertEqual(gun(name)["bullet"]["extra_damage"]["head_shot_multiplier"], 2)
-        self.assertEqual(gun("m249")["aim_time"], .19)
-        self.assertEqual(gun("fn_evolys")["aim_time"], .30)
+        for name, ads, sprint in [("m249", .245, .265), ("fn_evolys", .225, .240),
+                                  ("m95", .235, .275), ("minigun", .220, .440)]:
+            self.assertEqual((gun(name)["aim_time"], gun(name)["sprint_time"]), (ads, sprint))
         self.assertEqual(gun("b93r")["burst_data"]["count"], 3)
         self.assertEqual(gun("p90")["fire_mode"], ["auto", "semi"])
         self.assertEqual(gun("m1014")["fire_mode"], ["semi"])
@@ -163,7 +164,7 @@ class BalanceTest(unittest.TestCase):
                                             "life": .7, "knockback": .11},
                                  "fire_mode_adjust": {"semi": {"speed": 0, "knockback": 0}}})
         self.assertEqual(self.rows["m870"]["speed"], 180)
-        for fields in [u.LEGACY_FIELDS, u.FIELDS_13, u.FIELDS_14, u.FIELDS_15]:
+        for fields in [u.LEGACY_FIELDS, u.FIELDS_13, u.FIELDS_14, u.FIELDS_15, u.FIELDS_16]:
             with tempfile.TemporaryDirectory() as td:
                 path = Path(td) / "legacy.csv"
                 with path.open("w", encoding="utf-8", newline="") as f:
@@ -172,6 +173,10 @@ class BalanceTest(unittest.TestCase):
                     writer.writerow(dict(row, fire_mode="|".join(row["fire_mode"])))
                 legacy = u.read_table(path)["m4a1"]
                 old = simulate(legacy, "general")
+                self.assertNotIn("sprint_time", legacy)
+                if fields == u.FIELDS_16:
+                    self.assertEqual(old["weight"], row["weight"])
+                    continue
                 self.assertNotIn("weight", old)
                 if fields == u.FIELDS_15:
                     self.assertEqual(old["bullet"]["life"], .7)
@@ -196,7 +201,8 @@ class BalanceTest(unittest.TestCase):
                     gun = u.parse(fixture(row))[0]
                     expected = {"bullet": {"gravity": row["gravity"]}}
                     if not only:
-                        expected["weight"] = row["weight"]
+                        expected.update(weight=row["weight"], aim_time=row["aim_time"],
+                                        sprint_time=row["sprint_time"])
                     self.assertEqual(u.changes(row, gun, profile, only), expected)
                     gun["ammo"] = "tacz:9mm"
                     with self.assertRaises(ValueError):
@@ -221,6 +227,10 @@ class BalanceTest(unittest.TestCase):
                 ballistic = u.changes(r, g, profile, ballistics_only=True)
                 self.assertNotIn("weight", ballistic)
                 self.assertNotIn("movement_speed", ballistic)
+                for key in ("aim_time", "sprint_time"):
+                    self.assertGreater(r[key], 0)
+                    self.assertEqual(full[key], r[key])
+                    self.assertNotIn(key, ballistic)
                 after = u.parse(u.patch(json.dumps(g), change))[0]
                 for field in ("aim_time", "sprint_time", "movement_speed", "bullet"):
                     self.assertEqual(after[field], g[field])
