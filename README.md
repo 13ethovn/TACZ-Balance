@@ -2,7 +2,7 @@
 
 为 Minecraft 的 TaCZ 默认枪包做的一套平衡参数。用口径和原有伤害确定大致强度，再按 40 HP 无甲躯干的击杀发数、TTK 和持续输出微调。原先的 [Ammo](https://github.com/13ethovn/Ammo) 保留为按弹药分类的独立版本。
 
-**1.5 覆盖 45 把枪、76 个射击模式，另有 2 把发射器只更新重力。** 以 Minecraft 1.20.1、TaCZ 1.1.8-hotfix 为核对环境。涟漪之篇使用 0.2.57 的默认枪包。新版弹道按全局初速倍率 **1.0** 计算。
+**1.6 覆盖 45 把枪、76 个射击模式，另有 2 把发射器只更新重力与重量。** 以 Minecraft 1.20.1、TaCZ 1.1.8-hotfix 为核对环境。涟漪之篇使用 0.2.57 的默认枪包。新版弹道按全局初速倍率 **1.0** 计算。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -11,7 +11,7 @@
 | [update.py](update.py) | 校验、预览、应用。Python 3.9 及以上，无第三方依赖 |
 | [METHOD.md](METHOD.md) | 面向新枪包的平衡流程、公式、案例和验收方法 |
 | [HANDLING.md](HANDLING.md) | 默认包 47 件武器的开镜时间和跑射延迟，附平衡版开镜时间 |
-| [WEIGHT.md](WEIGHT.md) | 默认重量与实枪规格对照，含裸枪持枪、开镜与换弹的相对移速 |
+| [WEIGHT.md](WEIGHT.md) | 默认重量、平衡版重量及参考来源，含裸枪持枪、开镜与换弹的相对移速 |
 | [test_update.py](test_update.py) | 用人造配置做回归测试，无需安装 Minecraft |
 
 ## 快速开始
@@ -42,6 +42,17 @@ python update.py $pack --profile ripple --apply
 **两种配置择一执行。** ripple 跳过弹丸数字段，保留执行时的文件内容。若先对同一目录应用 general，再执行 ripple，无法自动恢复最初的颗数。切换版本请从各自干净的枪包开始。DB-2 齐射由脚本处理两发，无需在 CSV 内把伤害或颗数翻倍。
 
 更新前关闭游戏并保留可恢复的原包。预检会检查表头、数值、每行对应文件、弹药和部分专用脚本。任一行不通过则整批停止。写入时逐文件替换并回读，普通异常时尝试回滚已写入项。脚本不会生成永久备份。更新后重启游戏，针对开火模式、拉栓和命中进行实测。
+
+## 1.6 空枪重量
+
+采用空枪装空弹匣的重量，固定弹仓按空仓，弹链武器不计弹箱。没有唯一实枪原型的 6 个改型保留目标重量。称重条件和估算见 [重量与移速](WEIGHT.md)。原有换弹、开镜和普通持枪移速修正均保留。开镜时间与跑射延迟沿用 1.5。
+
+整套更新已包括重量。若要单独更新重量，请使用以下命令。两种 profile 在此模式下都只改 `weight`，不传 `--config`。
+
+```powershell
+python update.py $pack --profile ripple --weight-only --diff
+python update.py $pack --profile ripple --weight-only --apply
+```
 
 ## 1.5 弹丸寿命、击退与重力
 
@@ -114,7 +125,8 @@ SKS 和 SPR-15 沿用 50 / 75 / 100 格分界，M16A4 沿用 40 / 60 / 80 格。
 | `bullet_amount` | 仅 general 写入 `bullet.bullet_amount` |
 | `speed`、`gravity`、`friction` | 写入 `bullet` 同名字段，清零启用模式已有的 `speed` 偏移。1.2、1.3 旧表保留目标弹道，仅支持整套更新且不传 `--config` |
 | `life`、`knockback` | 写入 `bullet.life`（秒）与 `bullet.knockback`，清零启用模式的击退偏移。1.4 表头继续保留目标寿命和击退 |
-| `m320`、`rpg7` 行 | 仅填 ID、弹药和重力。若目标包缺少对应发射器，可从自定义 CSV 删除该行 |
+| `weight` | 千克。留空或使用 1.5 及更早的表时保留目标值。仅更新弹道时忽略 |
+| `m320`、`rpg7` 行 | 仅填 ID、弹药、重力和重量。若目标包缺少对应发射器，可从自定义 CSV 删除该行 |
 | `distance1…3`、`damage1…4` | 整发基础伤害写入 `bullet.damage`，同时重建 `bullet.extra_damage.damage_adjust` 四段，第四段范围为 `infinite` |
 | `armor_ignore`、`head_shot_multiplier` | 写入 `bullet.extra_damage` 的基础值。对已启用模式，穿甲和爆头未指定偏移时按零处理，清除原有同名加算 |
 | `auto.head_shot_multiplier`、`burst.head_shot_multiplier` | 在基础倍率上加算。BR、EBR 和 DMR 的全自动填写 -0.1。1.2 表头也可读取，缺少这两列时偏移为零 |

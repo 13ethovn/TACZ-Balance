@@ -23,6 +23,8 @@ BALLISTICS = ["speed", "gravity", "friction"]
 FIELDS += BALLISTICS
 FIELDS_14 = FIELDS.copy()
 FIELDS += ["life", "knockback"]
+FIELDS_15 = FIELDS.copy()
+FIELDS += ["weight"]
 LAUNCHERS = {"rpg7": "tacz:rpg_rocket", "m320": "tacz:40mm"}
 INTEGER = "rpm bullet_amount auto.rpm semi.rpm burst.count burst.bpm burst.continuous_shoot".split()
 POSES = "stand move sneak lie aim".split()
@@ -42,7 +44,8 @@ def read_table(path=TABLE):
     rows = {}
     with open(path, encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
-        check(sorted(reader.fieldnames or []) in map(sorted, (FIELDS, FIELDS_14, FIELDS_13, LEGACY_FIELDS)),
+        versions = (FIELDS, FIELDS_15, FIELDS_14, FIELDS_13, LEGACY_FIELDS)
+        check(sorted(reader.fieldnames or []) in map(sorted, versions),
               "CSV 表头缺失、重复或有未知列")
         for raw in reader:
             try:
@@ -51,19 +54,19 @@ def read_table(path=TABLE):
                 name = r["id"]
                 check(re.fullmatch(r"[a-z0-9_]+", name) and name not in rows, "ID 无效或重复")
                 check(re.fullmatch(r"[a-z0-9_]+:[a-z0-9_]+", r["ammo"]), "弹药 ID 无效")
+                for k in r.keys() - {"id", "ammo", "fire_mode"}:
+                    r[k] = (int if k in INTEGER else float)(r[k])
+                    check(math.isfinite(r[k]), k + " 须为有限数值")
+                check(r.get("weight", 0) >= 0, "重量不能为负")
                 if name in LAUNCHERS:
-                    check("life" in raw and set(r) == {"id", "ammo", "gravity"}
-                          and r["ammo"] == LAUNCHERS[name], "发射器仅支持对应弹药和重力")
-                    r["gravity"] = float(r["gravity"])
-                    check(math.isfinite(r["gravity"]) and r["gravity"] >= 0, "重力无效")
+                    check("life" in raw and set(r) - {"weight"} == {"id", "ammo", "gravity"}
+                          and r["ammo"] == LAUNCHERS[name], "发射器仅支持对应弹药、重力和重量")
+                    check(r["gravity"] >= 0, "重力无效")
                     rows[name] = r
                     continue
                 modes = r["fire_mode"].split("|")
                 check(set(modes) <= MODES and len(modes) == len(set(modes)), "开火模式无效")
                 r["fire_mode"] = modes
-                for k in r.keys() - {"id", "ammo", "fire_mode"}:
-                    r[k] = (int if k in INTEGER else float)(r[k])
-                    check(math.isfinite(r[k]), k + " 须为有限数值")
                 check(0 < r["distance1"] < r["distance2"] < r["distance3"], "分界应严格递增")
                 check(0 <= r["armor_ignore"] <= 1 and r["head_shot_multiplier"] > 0, "穿甲或爆头倍率无效")
                 check(r["rpm"] > 0 and r.get("aim_time", 1) > 0, "射速或开镜时间无效")
@@ -158,13 +161,19 @@ def patch(text, updates):
     return text
 
 
-def changes(r, gun, profile, ballistics_only=False):
+def changes(r, gun, profile, ballistics_only=False, weight_only=False):
     name = r["id"]
     check(gun["ammo"] == r["ammo"], "目标弹药不符，停止以避免套错模板")
+    check(not (ballistics_only and weight_only), "仅弹道和仅重量不可同时启用")
+    out = {}
+    if not ballistics_only and "weight" in r:
+        out["weight"] = r["weight"]
+    if weight_only:
+        return out
     if name in LAUNCHERS:
         check(isinstance(gun.get("bullet"), dict), "发射器缺少弹丸配置")
-        return {"bullet": {"gravity": r["gravity"]}}
-    out = {}
+        out["bullet"] = {"gravity": r["gravity"]}
+        return out
     if "speed" in r:
         out["bullet"] = {k: r[k] for k in BALLISTICS}
         if "life" in r:
@@ -236,12 +245,15 @@ def config_change(path):
     return path, raw, "".join(lines).encode(enc), None
 
 
-def plan(pack, table, profile, ballistics_only=False, config=None):
+def plan(pack, table, profile, ballistics_only=False, config=None, *, weight_only=False):
     check(profile in ("general", "ripple"), "未知配置")
     folder = (pack / "data/tacz/data/guns" if pack.name != "guns" else pack).resolve()
     check(folder.is_dir(), "请指定解压后的 tacz_default_gun 或 data/tacz/data/guns 文件夹")
     result = []
     rows = read_table(table)
+    if weight_only:
+        check(not config, "仅重量模式不修改全局弹速配置")
+        check(any("weight" in r for r in rows.values()), "CSV 缺少重量数据")
     if config:
         check(any("speed" in r for r in rows.values()), "配套修改倍率需要新版弹道数据")
     for name, r in rows.items():
@@ -253,11 +265,11 @@ def plan(pack, table, profile, ballistics_only=False, config=None):
             enc = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
             original = raw.decode(enc)
             gun = parse(original)[0]
-            text = patch(original, changes(r, gun, profile, ballistics_only))
+            text = patch(original, changes(r, gun, profile, ballistics_only, weight_only))
             updated = parse(text)[0]
             count = updated["bullet"].get("bullet_amount", 1)
             check(type(count) is int and count > 0, "弹丸数无效")
-            if profile == "ripple" or ballistics_only or name in LAUNCHERS:
+            if profile == "ripple" or ballistics_only or weight_only or name in LAUNCHERS:
                 check(count == gun["bullet"].get("bullet_amount", 1), "弹丸数意外改变")
             result.append((path, raw, text.encode(enc), count))
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -302,18 +314,25 @@ def main():
                      help="general 使用表内弹丸数，ripple 保留目标枪包的全部弹丸数")
     cli.add_argument("--apply", action="store_true", help="通过预检后原地更新，默认只预览")
     cli.add_argument("--diff", action="store_true", help="显示发生变化的行")
-    cli.add_argument("--ballistics-only", action="store_true", help="只更新弹道、弹丸寿命与击退，保留弹丸数")
+    scope = cli.add_mutually_exclusive_group()
+    scope.add_argument("--ballistics-only", action="store_true", help="只更新弹道、弹丸寿命与击退，保留弹丸数")
+    scope.add_argument("--weight-only", action="store_true", help="只更新重量，保留全部移速修正和时间参数")
     cli.add_argument("--config", type=Path, help="指定 tacz-common.toml 并将全局初速倍率设为 1")
     args = cli.parse_args()
     try:
-        items = plan(args.pack, args.csv, args.profile, args.ballistics_only, args.config)
+        items = plan(args.pack, args.csv, args.profile, args.ballistics_only, args.config,
+                     weight_only=args.weight_only)
         if args.config:
             print("全局弹速倍率设为 1 的操作会影响所有枪包")
-        elif any("speed" in r for r in read_table(args.csv).values()):
+        elif not args.weight_only and any("speed" in r for r in read_table(args.csv).values()):
             print("未指定 --config，保留全局配置。请确认 GlobalBulletSpeedModifier = 1.0")
         changed = [item for item in items if item[1] != item[2]]
         for path, old, new, n in changed:
-            print(f"{path.name}  {n} 颗/发" if n else f"{path.name}  全局初速倍率 → 1.0")
+            if args.weight_only:
+                weight = parse(new.decode("utf-8-sig"))[0]["weight"]
+                print(f"{path.name}  {weight:g} kg")
+            else:
+                print(f"{path.name}  {n} 颗/发" if n else f"{path.name}  全局初速倍率 → 1.0")
             if args.diff:
                 print("".join(difflib.unified_diff(old.decode("utf-8-sig").splitlines(True),
                                                   new.decode("utf-8-sig").splitlines(True),

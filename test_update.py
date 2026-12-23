@@ -163,7 +163,7 @@ class BalanceTest(unittest.TestCase):
                                             "life": .7, "knockback": .11},
                                  "fire_mode_adjust": {"semi": {"speed": 0, "knockback": 0}}})
         self.assertEqual(self.rows["m870"]["speed"], 180)
-        for fields in [u.LEGACY_FIELDS, u.FIELDS_13, u.FIELDS_14]:
+        for fields in [u.LEGACY_FIELDS, u.FIELDS_13, u.FIELDS_14, u.FIELDS_15]:
             with tempfile.TemporaryDirectory() as td:
                 path = Path(td) / "legacy.csv"
                 with path.open("w", encoding="utf-8", newline="") as f:
@@ -172,6 +172,10 @@ class BalanceTest(unittest.TestCase):
                     writer.writerow(dict(row, fire_mode="|".join(row["fire_mode"])))
                 legacy = u.read_table(path)["m4a1"]
                 old = simulate(legacy, "general")
+                self.assertNotIn("weight", old)
+                if fields == u.FIELDS_15:
+                    self.assertEqual(old["bullet"]["life"], .7)
+                    continue
                 self.assertNotIn("life", old["bullet"])
                 self.assertEqual(old["fire_mode_adjust"]["semi"]["knockback"], .4)
                 if fields == u.FIELDS_14:
@@ -190,11 +194,36 @@ class BalanceTest(unittest.TestCase):
             for profile in ("general", "ripple"):
                 for only in (True, False):
                     gun = u.parse(fixture(row))[0]
-                    self.assertEqual(u.changes(row, gun, profile, only),
-                                     {"bullet": {"gravity": row["gravity"]}})
+                    expected = {"bullet": {"gravity": row["gravity"]}}
+                    if not only:
+                        expected["weight"] = row["weight"]
+                    self.assertEqual(u.changes(row, gun, profile, only), expected)
                     gun["ammo"] = "tacz:9mm"
                     with self.assertRaises(ValueError):
                         u.changes(row, gun, profile, only)
+
+    def test_weight_preserves_movement(self):
+        keep = {"timeless50", "spr15hb", "sks_tactical", "qbz_95", "db_short", "db_long"}
+        self.assertEqual({k for k, r in self.rows.items() if "weight" not in r}, keep)
+        self.assertEqual(self.rows["glock_17"]["weight"], .705)
+        self.assertEqual(self.rows["m95"]["weight"], 11.235)
+        for name, r in self.rows.items():
+            g = u.parse(fixture(r))[0]
+            g.update(fire_mode=["semi"], aim_time=.123, sprint_time=.2,
+                     movement_speed={"aim": -.15, "base": 0, "reload": .1})
+            for profile in ("ripple", "general"):
+                change = u.changes(r, g, profile, weight_only=True)
+                expected = {} if name in keep else {"weight": r["weight"]}
+                self.assertEqual(change, expected)
+                full = u.changes(r, g, profile)
+                self.assertNotIn("movement_speed", full)
+                self.assertEqual({k: full[k] for k in expected}, expected)
+                ballistic = u.changes(r, g, profile, ballistics_only=True)
+                self.assertNotIn("weight", ballistic)
+                self.assertNotIn("movement_speed", ballistic)
+                after = u.parse(u.patch(json.dumps(g), change))[0]
+                for field in ("aim_time", "sprint_time", "movement_speed", "bullet"):
+                    self.assertEqual(after[field], g[field])
 
     def test_global_speed_config(self):
         with tempfile.TemporaryDirectory() as td:
@@ -220,7 +249,8 @@ class BalanceTest(unittest.TestCase):
                              ("damage1", "nan"), ("armor_ignore", "1.2"), ("bullet_amount", "2"),
                              ("auto.head_shot_multiplier", "-2"), ("speed", "0"), ("gravity", "-1"),
                              ("friction", "1"), ("friction", ""), ("speed", "inf"),
-                             ("life", "0"), ("life", ""), ("knockback", "-1")]:
+                             ("life", "0"), ("life", ""), ("knockback", "-1"),
+                             ("weight", "-1"), ("weight", "nan")]:
                 with p.open("w", encoding="utf-8", newline="") as dst:
                     writer = csv.DictWriter(dst, fieldnames=u.FIELDS)
                     writer.writeheader()
